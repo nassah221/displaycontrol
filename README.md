@@ -92,8 +92,8 @@
 ## Build & Install
 
 ```bash
-git clone https://github.com/nassah221/betterdisplay-lite.git
-cd betterdisplay-lite
+git clone https://github.com/nassah221/displaycontrol.git
+cd displaycontrol
 ./build.sh
 open -a /Applications/DisplayControl.app
 ```
