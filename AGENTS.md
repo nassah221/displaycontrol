@@ -10,11 +10,12 @@ Architecture, build constraints, and hard-won macOS 26+ (`arm64-apple-macosx26.0
 
 | File | Responsibility |
 |---|---|
-| `DisplayControl.swift` | Private/public framework bridges (`CoreGraphics`, `SkyLight`, `CoreDisplay`, `DisplayServices`, `IOKit`, `CoreBrightness`), `DisplayManager` state & persistence, `DDCController`, `CompositorOverlayManager`, `SystemColorsController`, `AppDelegate` (`NSStatusItem` + `NSPopover`), and CLI entrypoint. |
-| `Components.swift` | Control Center / Liquid Glass UI primitives: `ArrowCursorNSSlider` / `NativeLiquidGlassSlider`, `CCSlider`, `CCMenuRow`, `CCToggleCircleRow`, `CCModeBadge`, and `CCExpandableSection`. |
+| `DisplayControl.swift` | Private/public framework bridges (`CoreGraphics`, `SkyLight`, `CoreDisplay`, `DisplayServices`, `IOKit`, `CoreBrightness`), `DisplayManager` state & persistence, `DDCController`, `CompositorOverlayManager`, `SystemColorsController`, `AppDelegate` (`NSStatusItem` + static-frame `PopoverPanel`), and CLI entrypoint. |
+| `Components.swift` | Control Center / Liquid Glass UI primitives: `CCMotion`, `CCTheme`, `CCHoverOverlay` (`NSTrackingArea`), `ArrowCursorNSSlider` / `NativeLiquidGlassSlider`, `CCSlider`, `CCMenuRow`, `CCToggleCircleRow`, `CCModeBadge`, and `CCExpandableSection`. |
 | `Subpanels.swift` | Drill-down subpanel bodies: `DisplayModeSubpanel` (with Favorites management), `ImageAdjustmentsSubpanel` (17 color/LUT/compositor sliders + bottom `Enable Color Table Control` / `Suspend All Adjustments` / `Reset All Adjustments`), `TextClaritySubpanel`, and `SystemColorsSubpanel`. |
-| `MenuPopoverView.swift` | `PopoverLayoutMetrics` (single source of truth for screen-derived dynamic popover height) and root `MenuPopoverView`. |
-| `build.sh` | Compiles all `.swift` files with `swiftc -target arm64-apple-macosx26.0 -parse-as-library -O`, writes `Info.plist` (`LSMinimumSystemVersion = 26.0`, `LSUIElement = true`), and ad-hoc signs `/Applications/DisplayControl.app`. |
+| `MenuPopoverView.swift` | `PopoverLayoutMetrics` (single source of truth for screen-derived card and panel heights) and root `MenuPopoverView`. |
+| `AppIcon.icns` | Strictly monochrome, gradient-free macOS application icon (`1024×1024` canvas with `824×824` continuous `#141416` squircle, minimalist white geometric display frame + stand, and two horizontal slider tracks with `#141416` knockout rings). |
+| `build.sh` | Compiles all `.swift` files with `swiftc -target arm64-apple-macosx26.0 -parse-as-library -O`, writes `Info.plist` (`LSMinimumSystemVersion = 26.0`, `LSUIElement = true`, `CFBundleIconFile` / `CFBundleIconName = AppIcon`), copies `AppIcon.icns`, and ad-hoc signs `/Applications/DisplayControl.app`. |
 
 ---
 
@@ -46,7 +47,7 @@ Architecture, build constraints, and hard-won macOS 26+ (`arm64-apple-macosx26.0
   2. Drive the `0 → H` layout height and `.clipped()` mask using a `Color.clear` window-shade spacer, and mount `bodyContent()` inside `.overlay(alignment: .top)` at a **fixed constant height** (`expandedBodyHeight + 34`) wrapped in **`.geometryGroup()`**:
      ```swift
      Color.clear
-         .frame(height: isExpanded ? expandedBodyHeight + 34 : 26)
+         .frame(height: isExpanded ? expandedBodyHeight + 34 : 28)
          .overlay(alignment: .top) {
              bodyContent()
                  .padding(.horizontal, 6)
@@ -57,13 +58,14 @@ Architecture, build constraints, and hard-won macOS 26+ (`arm64-apple-macosx26.0
          }
          .clipped()
      ```
-  3. In `ZStack(alignment: .top)`, place the floating Liquid Glass header sheet (`.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 10))`) with `.padding(2)` concentric inset at the top of the card, and give the scroll content `.padding(.top, 36)` so items scroll **underneath** the translucent glass header sheet.
+  3. In `ZStack(alignment: .top)`, place a flush-top `28pt` Liquid Glass header bar (`UnevenRoundedRectangle` with `12pt` top / `0pt` bottom corners, `.glassEffect(.regular.interactive(), in: headerShape)`) with no top/side inset gap, give every subpanel `.padding(.top, 34)` so items scroll **underneath** the translucent glass header bar, and add `.contentMargins(.top, 28, for: .scrollIndicators)` on scrollable subpanels.
 
-### C. Dynamic Popover Sizing (`PopoverLayoutMetrics` & `AppDelegate.updatePopoverSize`)
-- **Pitfall:** Letting `NSHostingController` resize an `NSPopover` window without updating `popover.contentSize` anchors AppKit's bottom-left `(0, 0)` origin and grows the top of the popover upward off the top of the screen. Conversely, shrinking `popover.contentSize` at `t = 0.0s` when collapsing a submenu clips the still-animating content.
+### C. Zero-Jitter Floating Panel (`PopoverLayoutMetrics` & `PopoverPanel`)
+- **Pitfall:** Resizing an `NSPopover` window (`popover.contentSize` on a timer or `CADisplayLink`) while SwiftUI runs a spring inside `NSHostingView` shifts the WindowServer window origin out-of-phase with CoreAnimation's top-aligned `displayHeaderCard`, causing visible jitter and breaking mid-flight velocity on interruption.
 - **Pattern:**
-  - Compute all heights in `PopoverLayoutMetrics` (`MenuPopoverView.swift`), derived from `NSScreen.main?.visibleFrame.height` and `manager.displays.count`.
-  - In `AppDelegate.updatePopoverSize(width:height:)`: grow `popover.contentSize` immediately on expand, and delay shrinking `popover.contentSize` by `0.22s` (matching `MenuPopoverView.slideSpring`) on collapse.
+  - Host `MenuPopoverView` inside a borderless, transparent, **static-height** `PopoverPanel: NSPanel` (`host.sizingOptions = []`), sized once to `PopoverLayoutMetrics.maxPanelHeight(for:)` with shadow/origin insets.
+  - Anchor the visible Liquid Glass `cardView` at `alignment: .top` inside the fixed canvas and animate only `cardView`'s height via `CCMotion.expand` / `CCMotion.collapse` (`0.24s` / `0.18s` critically damped springs) and origin-aware open/close (`scaleEffect` from `UnitPoint(x: popoverOriginX, y: 0)`).
+  - Keep root `VStack(spacing: 0)` with explicit `headerGap` (`6pt`) so collapsed zero-height sections never add double spacing.
 
 ---
 

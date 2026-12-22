@@ -23,6 +23,10 @@ cat > "${CONTENTS}/Info.plist" <<EOF
     <string>${APP_NAME}</string>
     <key>CFBundleDisplayName</key>
     <string>${APP_NAME}</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -51,5 +55,8 @@ swiftc -target arm64-apple-macosx26.0 -parse-as-library "${SRC_DIR}/DisplayContr
     -framework IOKit \
     -framework QuartzCore
 
+cp "${SRC_DIR}/AppIcon.icns" "${RESOURCES}/AppIcon.icns"
+
 codesign --force --deep --sign - "${APP_BUNDLE}"
+touch "${APP_BUNDLE}"
 echo "Built and signed ${APP_BUNDLE}"

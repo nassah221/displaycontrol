@@ -3,6 +3,15 @@ import SwiftUI
 
 enum PopoverLayoutMetrics {
     static let width: CGFloat = 292
+    static let shadowHorizontalInset: CGFloat = 18
+    static let shadowTopInset: CGFloat = 8
+    static let shadowBottomInset: CGFloat = 28
+    static var panelWidth: CGFloat { width + shadowHorizontalInset * 2 }
+
+    static let outerPadding: CGFloat = 6
+    static let headerGap: CGFloat = 6
+    static let dividerHeight: CGFloat = 10
+    static let footerHeight: CGFloat = 26
 
     static var screenHeight: CGFloat {
         NSScreen.main?.visibleFrame.height ?? 1050.0
@@ -23,32 +32,51 @@ enum PopoverLayoutMetrics {
         }
     }
 
-    static func middleHeight(for sub: DisplayManager.ActiveSubmenu) -> CGFloat {
+    static func headerHeight(for manager: DisplayManager) -> CGFloat {
+        let dispRows = CGFloat(max(manager.displays.count, 1))
+        return dispRows * 28.0 + (dispRows > 1 ? (dispRows - 1) * 3.0 : 0) + 6.0
+    }
+
+    static func slidersBlockHeight(for disp: DisplayInfo?) -> CGFloat {
+        let hasRes = !(disp?.sliderModes.isEmpty ?? true)
+        return (hasRes ? 78.0 : 36.0) + 10.0 + 6.0
+    }
+
+    static func middleHeight(for sub: DisplayManager.ActiveSubmenu, disp: DisplayInfo?) -> CGFloat {
         switch sub {
         case .none, .screenRotation:
-            return 222
+            return slidersBlockHeight(for: disp) + 84.0 + 58.0
         case .systemColors:
             return 0
         case .displayMode, .imageAdjustments, .textClarity:
-            return expandedBodyHeight(for: sub) + 34
+            return expandedBodyHeight(for: sub) + 34.0
         }
     }
 
-    static func totalHeight(for manager: DisplayManager) -> CGFloat {
-        let dispRows = CGFloat(max(manager.displays.count, 1))
-        let headerH = dispRows * 27.0 + (dispRows > 1 ? (dispRows - 1) * 3.0 : 0) + 6.0
-        let sub = manager.activeSubmenu
-        let isMiddleExpanded = (sub == .displayMode || sub == .imageAdjustments || sub == .textClarity)
-        let toolsH: CGFloat
-        if sub == .systemColors {
-            toolsH = 28.0 + 2.0 + expandedBodyHeight(for: .systemColors) + 34.0
-        } else if isMiddleExpanded {
-            toolsH = 28.0
-        } else {
-            toolsH = 28.0 + 2.0 + 4.0 * 26.0 + 3.0
+    static func toolsHeight(for sub: DisplayManager.ActiveSubmenu) -> CGFloat {
+        switch sub {
+        case .systemColors:
+            return (expandedBodyHeight(for: .systemColors) + 34.0) + dividerHeight + footerHeight
+        case .displayMode, .imageAdjustments, .textClarity:
+            return dividerHeight + footerHeight
+        case .none, .screenRotation:
+            return dividerHeight + 28.0 + 56.0 + dividerHeight + footerHeight
         }
-        let gaps: CGFloat = sub == .systemColors ? 5.0 : 10.0
-        return headerH + middleHeight(for: sub) + toolsH + gaps + 10.0
+    }
+
+    static func totalCardHeight(for manager: DisplayManager, submenu: DisplayManager.ActiveSubmenu? = nil) -> CGFloat {
+        let sub = submenu ?? manager.activeSubmenu
+        return outerPadding * 2
+            + headerHeight(for: manager)
+            + headerGap
+            + middleHeight(for: sub, disp: manager.selectedDisplay)
+            + toolsHeight(for: sub)
+    }
+
+    static func maxPanelHeight(for manager: DisplayManager) -> CGFloat {
+        let candidates: [DisplayManager.ActiveSubmenu] = [.none, .displayMode, .imageAdjustments, .textClarity, .systemColors]
+        let maxCard = candidates.map { totalCardHeight(for: manager, submenu: $0) }.max() ?? 400
+        return min(maxCard + shadowTopInset + shadowBottomInset, screenHeight - 12)
     }
 }
 
@@ -60,97 +88,164 @@ struct MenuPopoverView: View {
     }
 
     private var targetMiddleHeight: CGFloat {
-        PopoverLayoutMetrics.middleHeight(for: manager.activeSubmenu)
+        PopoverLayoutMetrics.middleHeight(for: manager.activeSubmenu, disp: manager.selectedDisplay)
     }
 
-    private var targetPopoverHeight: CGFloat {
-        PopoverLayoutMetrics.totalHeight(for: manager)
+    private var targetCardHeight: CGFloat {
+        PopoverLayoutMetrics.totalCardHeight(for: manager)
     }
 
     var body: some View {
-        let h = targetPopoverHeight
-        VStack(spacing: 5) {
-            displayHeaderCard
+        ZStack(alignment: .top) {
+            cardView
+                .padding(.top, PopoverLayoutMetrics.shadowTopInset)
+                .padding(.horizontal, PopoverLayoutMetrics.shadowHorizontalInset)
+        }
+        .frame(
+            width: PopoverLayoutMetrics.panelWidth,
+            height: PopoverLayoutMetrics.maxPanelHeight(for: manager),
+            alignment: .top
+        )
+        .onChange(of: manager.displays.count) { _, _ in
+            AppDelegate.shared?.refreshPanelFrame()
+        }
+    }
 
-            if let disp = manager.selectedDisplay, manager.activeSubmenu != .systemColors {
+    private var cardView: some View {
+        VStack(spacing: 0) {
+            displayHeaderCard
+                .padding(.bottom, PopoverLayoutMetrics.headerGap)
+
+            if let disp = manager.selectedDisplay {
                 middleContent(for: disp)
             }
 
             toolsSection
         }
-        .padding(5)
-        .frame(width: PopoverLayoutMetrics.width, height: h, alignment: .top)
-        .background(Color(red: 0.11, green: 0.12, blue: 0.15))
-        .onAppear {
-            AppDelegate.shared?.updatePopoverSize(width: PopoverLayoutMetrics.width, height: targetPopoverHeight)
-        }
-        .onChange(of: manager.activeSubmenu) { _, _ in
-            AppDelegate.shared?.updatePopoverSize(width: PopoverLayoutMetrics.width, height: targetPopoverHeight)
-        }
-        .onChange(of: manager.displays.count) { _, _ in
-            AppDelegate.shared?.updatePopoverSize(width: PopoverLayoutMetrics.width, height: targetPopoverHeight)
-        }
+        .padding(PopoverLayoutMetrics.outerPadding)
+        .frame(width: PopoverLayoutMetrics.width, height: targetCardHeight, alignment: .top)
+        .clipped()
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: CCTheme.shellRadius, style: .continuous)
+                    .fill(CCTheme.shellFill)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: CCTheme.shellRadius, style: .continuous))
+                RoundedRectangle(cornerRadius: CCTheme.shellRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.06), Color.clear, Color.black.opacity(0.14)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: CCTheme.shellRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: CCTheme.shellRadius, style: .continuous)
+                .strokeBorder(CCTheme.specularBorder(top: 0.26, bottom: 0.06), lineWidth: 0.8)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(0.42), radius: 16, x: 0, y: 10)
+        .scaleEffect(
+            manager.isPopoverPresented ? 1.0 : (CCMotion.reduceMotion ? 1.0 : 0.96),
+            anchor: UnitPoint(x: manager.popoverOriginX, y: 0.0)
+        )
+        .opacity(manager.isPopoverPresented ? 1.0 : 0.0)
     }
 
     private var displayHeaderCard: some View {
         VStack(spacing: 3) {
             ForEach(manager.displays) { disp in
                 let isSelected = disp.uuid == manager.selectedDisplay?.uuid
-                HStack(spacing: 8) {
-                    Image(systemName: disp.isBuiltin ? "laptopcomputer" : "display")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(isSelected ? .accentColor : .secondary)
-                        .frame(width: 20, height: 20, alignment: .center)
-
-                    Text(disp.name)
-                        .font(.system(size: 12, weight: .regular))
-                        .lineLimit(1)
-
-                    if disp.isMain {
-                        Text("M")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .frame(width: 16, height: 16)
-                            .background(Circle().fill(Color.white.opacity(0.14)))
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Text("\(disp.currentWidth)×\(disp.currentHeight)\(disp.isCurrentHiDPI ? " ✨" : "")")
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? Color.accentColor.opacity(0.16) : .clear))
-                .contentShape(Rectangle())
-                .onTapGesture {
+                Button {
                     manager.selectedDisplayUUID = disp.uuid
                     manager.draggingSliderIndex = nil
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: disp.isBuiltin ? "laptopcomputer" : "display")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(isSelected ? CCTheme.accentBlue : Color.white.opacity(0.70))
+                            .frame(width: 18, height: 18, alignment: .center)
+
+                        Text(disp.isBuiltin ? "Built-in Display" : disp.name)
+                            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                            .tracking(-0.05)
+                            .foregroundColor(Color.white.opacity(isSelected ? 0.96 : 0.86))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.92)
+
+                        if disp.isMain {
+                            Text("M")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(Color.white.opacity(0.84))
+                                .frame(width: 16, height: 16)
+                                .background(Circle().fill(Color.white.opacity(0.14)))
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            CCTheme.specularBorder(top: 0.26, bottom: 0.06),
+                                            lineWidth: 0.6
+                                        )
+                                )
+                        }
+
+                        Spacer(minLength: 2)
+
+                        HStack(spacing: 3) {
+                            Text(verbatim: "\(disp.currentWidth)×\(disp.currentHeight)")
+                                .font(.system(size: 10.5, weight: .regular))
+                                .monospacedDigit()
+                                .foregroundColor(Color.white.opacity(isSelected ? 0.84 : 0.62))
+                                .lineLimit(1)
+
+                            if disp.isCurrentHiDPI {
+                                CCModeBadge(text: "HiDPI")
+                            }
+                        }
+                        .layoutPriority(1)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(height: 28)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: CCTheme.rowRadius, style: .continuous)
+                                .fill(CCTheme.accentSelectionFill)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: CCTheme.rowRadius, style: .continuous)
+                                        .strokeBorder(
+                                            CCTheme.specularBorder(top: 0.24, bottom: 0.06),
+                                            lineWidth: 0.7
+                                        )
+                                )
+                        }
+                    }
+                    .animation(CCMotion.toggle, value: isSelected)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(CCRowButtonStyle(cornerRadius: CCTheme.rowRadius))
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+        .background(
+            RoundedRectangle(cornerRadius: CCTheme.cardRadius, style: .continuous)
+                .fill(CCTheme.cardFill)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: CCTheme.cardRadius, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.26), Color.white.opacity(0.08)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
+                    CCTheme.specularBorder(top: 0.24, bottom: 0.06, diagonal: true),
                     lineWidth: 0.8
                 )
+                .allowsHitTesting(false)
         )
     }
 
-    private static let slideSpring = Animation.easeOut(duration: 0.22)
-
     private func toggleSubmenu(_ target: DisplayManager.ActiveSubmenu) {
-        withAnimation(Self.slideSpring) {
-            manager.activeSubmenu = (manager.activeSubmenu == target) ? .none : target
+        let collapsing = manager.activeSubmenu == target
+        let next: DisplayManager.ActiveSubmenu = collapsing ? .none : target
+        withAnimation(collapsing ? CCMotion.collapse : CCMotion.expand) {
+            manager.activeSubmenu = next
         }
     }
 
@@ -160,7 +255,7 @@ struct MenuPopoverView: View {
         let isMainIdle = (sub == .none)
         return VStack(alignment: .leading, spacing: 0) {
             // 1. Sliders block: collapses upward via pure height clipping (no opacity transition = no Liquid Glass glow!)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 CCSlider(
                     title: "Brightness (Combined)",
                     icon: "sun.max.fill",
@@ -206,11 +301,23 @@ struct MenuPopoverView: View {
                     )
                 }
             }
-            .padding(.top, 2)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: CCTheme.cardRadius, style: .continuous)
+                    .fill(CCTheme.cardFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CCTheme.cardRadius, style: .continuous)
+                    .strokeBorder(
+                        CCTheme.specularBorder(top: 0.24, bottom: 0.06, diagonal: true),
+                        lineWidth: 0.8
+                    )
+                    .allowsHitTesting(false)
+            )
             .padding(.bottom, 6)
             .fixedSize(horizontal: false, vertical: true)
             .geometryGroup()
-            .opacity(isMainIdle ? 1.0 : 0.0)
+            .exitFade(visible: isMainIdle)
             .frame(height: isMainIdle ? nil : 0, alignment: .top)
             .clipped()
 
@@ -257,7 +364,7 @@ struct MenuPopoverView: View {
             }
 
             // 3. Circle-badge toggles: fixed vertical layout inside outer clip frame so they never squish
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 CCToggleCircleRow(icon: "sparkles", title: "High Resolution (HiDPI)", isActive: disp.isCurrentHiDPI) {
                     manager.toggleHiDPIForCurrentResolution()
                 }
@@ -265,10 +372,10 @@ struct MenuPopoverView: View {
                     manager.setAsMainDisplay(disp)
                 }
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
             .fixedSize(horizontal: false, vertical: true)
             .geometryGroup()
-            .opacity(isMainIdle ? 1.0 : 0.0)
+            .exitFade(visible: isMainIdle)
             .frame(height: isMainIdle ? nil : 0, alignment: .top)
             .clipped()
         }
@@ -280,60 +387,11 @@ struct MenuPopoverView: View {
         let sub = manager.activeSubmenu
         let isSysColors = (sub == .systemColors)
         let isMiddleExpanded = (sub == .displayMode || sub == .imageAdjustments || sub == .textClarity)
-        return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 8) {
-                Button {
-                    if sub != .none {
-                        withAnimation(Self.slideSpring) {
-                            manager.activeSubmenu = .none
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(Color(red: 0.22, green: 0.23, blue: 0.27))
-                            .frame(width: 20, height: 20)
-                            .overlay(Image(systemName: "ellipsis").font(.system(size: 9, weight: .regular)))
-                        Text("Tools")
-                            .font(.system(size: 12, weight: .regular))
-                        Spacer(minLength: 4)
-                        if !manager.statusMessage.isEmpty {
-                            Text(manager.statusMessage)
-                                .font(.system(size: 10, weight: .regular))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    manager.refreshDisplays()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundColor(.secondary)
-                        .frame(width: 20, height: 20)
-                }
-                .buttonStyle(.plain)
-                .help("Refresh Displays")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.15, green: 0.16, blue: 0.19)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.07)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
+        return VStack(alignment: .leading, spacing: 0) {
+            CCSectionDivider()
+                .exitFade(visible: !isSysColors)
+                .frame(height: isSysColors ? 0 : PopoverLayoutMetrics.dividerHeight, alignment: .top)
+                .clipped()
 
             CCExpandableSection(
                 icon: "circle.lefthalf.filled",
@@ -346,26 +404,35 @@ struct MenuPopoverView: View {
                 SystemColorsSubpanel()
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                CCMenuRow(
-                    icon: manager.launchAtLogin ? "checkmark.circle.fill" : "circle",
+            VStack(alignment: .leading, spacing: 2) {
+                CCSwitchRow(
+                    icon: "power",
                     title: "Launch at Login",
-                    subtitle: manager.launchAtLogin ? "On" : "Off"
+                    isOn: manager.launchAtLogin
                 ) {
                     manager.setLaunchAtLogin(!manager.launchAtLogin)
                 }
                 CCMenuRow(icon: "arrow.counterclockwise", title: "Reset All Adjustments", subtitle: "⌘⌥⇧R") {
                     manager.resetAllDisplays()
                 }
-                CCMenuRow(icon: "xmark.rectangle", title: "Quit DisplayControl") {
-                    NSApplication.shared.terminate(nil)
-                }
             }
+            .padding(.top, 2)
             .fixedSize(horizontal: false, vertical: true)
             .geometryGroup()
-            .opacity((isSysColors || isMiddleExpanded) ? 0.0 : 1.0)
+            .exitFade(visible: !(isSysColors || isMiddleExpanded))
             .frame(height: (isSysColors || isMiddleExpanded) ? 0 : nil, alignment: .top)
             .clipped()
+
+            CCSectionDivider()
+                .exitFade(visible: !isMiddleExpanded)
+                .frame(height: isMiddleExpanded ? 0 : PopoverLayoutMetrics.dividerHeight, alignment: .top)
+                .clipped()
+
+            CCFooterBar(
+                status: manager.statusMessage,
+                onRefresh: { manager.refreshDisplays() },
+                onQuit: { NSApplication.shared.terminate(nil) }
+            )
         }
     }
 }
